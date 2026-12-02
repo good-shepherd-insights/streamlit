@@ -392,12 +392,12 @@ describe("metrics helpers", () => {
           serverUptimeSeconds: 12,
           cacheUsage: {
             cacheData: {
-              calls: 3,
               hits: 2,
               misses: 1,
               computeTime: 1500,
               overheadTime: 40,
             },
+            time: 1540,
           },
         })
       )
@@ -415,12 +415,12 @@ describe("metrics helpers", () => {
     // Unset cache types and zero values are left out.
     expect(withUsage.cacheUsage).toStrictEqual({
       cacheData: {
-        calls: "3",
         hits: "2",
         misses: "1",
         computeTime: "1500",
         overheadTime: "40",
       },
+      time: "1540",
     })
     expect(withUsage.serverUptimeSeconds).toBe("12")
     expect(withoutUsage).not.toHaveProperty("cacheUsage")
@@ -438,9 +438,9 @@ describe("metrics helpers", () => {
         "pageProfile",
         decodedPageProfile({
           parallelFragmentUsage: {
-            runs: [{ startTime: 10, execTime: 900, cacheComputeTime: 600 }],
+            runs: [{ startTime: 10, execTime: 900, cacheTime: 600 }],
             runCount: 1,
-            cacheUsage: { cacheData: { calls: 1, misses: 1 } },
+            cacheUsage: { cacheData: { misses: 1 }, time: 600 },
             waitTime: 700,
           },
         })
@@ -451,9 +451,9 @@ describe("metrics helpers", () => {
       .toJSON()
 
     expect(withUsage.parallelFragmentUsage).toStrictEqual({
-      runs: [{ startTime: "10", execTime: "900", cacheComputeTime: "600" }],
+      runs: [{ startTime: "10", execTime: "900", cacheTime: "600" }],
       runCount: "1",
-      cacheUsage: { cacheData: { calls: "1", misses: "1" } },
+      cacheUsage: { cacheData: { misses: "1" }, time: "600" },
       waitTime: "700",
     })
     expect(withoutUsage).not.toHaveProperty("parallelFragmentUsage")
@@ -507,13 +507,10 @@ describe("metrics helpers", () => {
         "pageProfile",
         decodedPageProfile({
           queryUsage: {
-            snowflakeConnector: {
-              queries: 3,
-              failed: 1,
-              queriesInCache: 2,
-              time: 3000,
-              timeInCache: 2500,
-            },
+            queries: 3,
+            time: 3000,
+            timeInCache: 2500,
+            timeInCommands: 500,
           },
         })
       )
@@ -522,15 +519,12 @@ describe("metrics helpers", () => {
       .buildEventProto("pageProfile", decodedPageProfile({ execTime: 5 }))
       .toJSON()
 
-    // Unset sources and zero values are left out.
+    // Zero values are left out.
     expect(withUsage.queryUsage).toStrictEqual({
-      snowflakeConnector: {
-        queries: "3",
-        failed: "1",
-        queriesInCache: "2",
-        time: "3000",
-        timeInCache: "2500",
-      },
+      queries: "3",
+      time: "3000",
+      timeInCache: "2500",
+      timeInCommands: "500",
     })
     expect(withoutUsage).not.toHaveProperty("queryUsage")
   })
@@ -544,7 +538,6 @@ describe("metrics helpers", () => {
         ...decodedPageProfile({ arrowBytes: 5_000 }),
         receivedMessages: {
           bytes: 6_000,
-          cachedMessages: 1,
           cachedBytes: 3_000,
         },
       })
@@ -556,7 +549,6 @@ describe("metrics helpers", () => {
     expect(withData.arrowBytes).toBe("5000")
     expect(withData.receivedMessages).toStrictEqual({
       bytes: "6000",
-      cachedMessages: "1",
       cachedBytes: "3000",
     })
     // The field is optional, so a run without data still sends 0.

@@ -1474,7 +1474,6 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
     stats.cache_data.hits = 2
     stats.cache_data.misses = 1
     stats.cache_data.stale_hits = 1
-    stats.cache_data.waits = 1
     stats.cache_data.compute_time = 1.5
     stats.cache_data.wait_time = 0.25
     stats.cache_data.overhead_time = 0.001
@@ -1486,53 +1485,43 @@ def test_create_page_profile_message_reports_cache_usage() -> None:
 
     usage = msg.page_profile.cache_usage
     assert not usage.HasField("cache_resource")
-    assert usage.cache_data.calls == 3
     assert usage.cache_data.hits == 2
     assert usage.cache_data.misses == 1
     assert usage.cache_data.stale_hits == 1
-    assert usage.cache_data.waits == 1
     assert usage.cache_data.compute_time == 1_500_000
     assert usage.cache_data.wait_time == 250_000
     assert usage.cache_data.overhead_time == 1_000
-    assert usage.async_overlap_time == 125_000
+    # The compute, wait and overhead times minus the async overlap.
+    assert usage.time == pytest.approx(1_626_000, abs=1)
 
 
 def test_create_page_profile_message_reports_query_usage() -> None:
-    """``query_usage`` carries the run's totals per query source, in
-    microseconds.
+    """``query_usage`` carries the run's query totals across threads, with
+    times in microseconds.
     """
     ctx = create_mock_script_run_ctx()
-    query_stats = ctx.shared.stats.current_thread_stats().query
-    totals = query_stats.snowflake_connector
+    totals = ctx.shared.stats.current_thread_stats().query
     # Distinct values, so that copying one field into another fails.
     totals.queries = 15
-    totals.failed = 1
-    totals.describe_queries = 3
-    totals.queries_in_cache = 4
-    totals.queries_in_commands = 5
     totals.time = 2.5
     totals.time_in_cache = 1.0
     totals.time_in_commands = 0.5
-    query_stats.snowpark.queries = 2
-    query_stats.snowpark.queries_in_cache = 1
+
+    def worker() -> None:
+        ctx.shared.stats.current_thread_stats().query.queries = 2
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    thread.join(5)
 
     with patch("streamlit.runtime.metrics_util.get_script_run_ctx", return_value=ctx):
         msg = metrics_util.create_page_profile_message([], 0, 0)
 
     usage = msg.page_profile.query_usage
-    assert not usage.HasField("sqlalchemy")
-    connector = usage.snowflake_connector
-    assert connector.queries == 15
-    assert connector.failed == 1
-    assert connector.describe_queries == 3
-    assert connector.queries_in_cache == 4
-    assert connector.queries_in_commands == 5
-    assert connector.time == 2_500_000
-    assert connector.time_in_cache == 1_000_000
-    assert connector.time_in_commands == 500_000
-    assert usage.snowpark.queries == 2
-    assert usage.snowpark.queries_in_cache == 1
-    assert usage.snowpark.time == 0
+    assert usage.queries == 17
+    assert usage.time == 2_500_000
+    assert usage.time_in_cache == 1_000_000
+    assert usage.time_in_commands == 500_000
 
 
 def test_create_page_profile_message_leaves_usage_and_uptime_unset() -> None:
@@ -1559,8 +1548,8 @@ def _record_parallel_fragment_run(
     query_time: float = 0.0,
 ) -> ParallelFragmentRunStats:
     """Record a finished parallel fragment run with one cached call of each type,
-    and a query from each of two sources taking ``query_time`` between them:
-    three quarters of it in cache, and a quarter in commands.
+    and two queries taking ``query_time`` between them: three quarters of it in
+    cache, and a quarter in commands.
     """
     with ctx.shared.parallel_fragments.recording_run() as run:
         thread_stats = ctx.shared.stats.current_thread_stats()
@@ -1574,14 +1563,10 @@ def _record_parallel_fragment_run(
         stats.cache_resource.wait_time = wait_time
         stats.cache_resource.overhead_time = 0.001
         query_stats = thread_stats.query
-        query_stats.sqlalchemy.queries = 1
-        query_stats.sqlalchemy.queries_in_cache = 1
-        query_stats.sqlalchemy.time = query_time * 0.75
-        query_stats.sqlalchemy.time_in_cache = query_time * 0.75
-        query_stats.snowflake_connector.queries = 1
-        query_stats.snowflake_connector.queries_in_commands = 1
-        query_stats.snowflake_connector.time = query_time * 0.25
-        query_stats.snowflake_connector.time_in_commands = query_time * 0.25
+        query_stats.queries = 2
+        query_stats.time = query_time
+        query_stats.time_in_cache = query_time * 0.75
+        query_stats.time_in_commands = query_time * 0.25
     return run
 
 
@@ -1614,29 +1599,24 @@ def test_create_page_profile_message_reports_parallel_fragments() -> None:
     assert first_entry.exec_time == metrics_util.to_microseconds(
         first.end - first.start
     )
-    assert (first_entry.command_time, first_entry.cache_compute_time) == (
-        250_000,
-        1_500_000,
-    )
-    assert first_entry.cache_async_overlap_time == 125_000
-    assert second_entry.cache_wait_time == 500_000
-    assert second_entry.cache_async_overlap_time == 0
-    # Both cache types are combined.
-    assert second_entry.cache_overhead_time == 2_000
-    assert usage.cache_usage.cache_data.calls == 2
-    assert usage.cache_usage.cache_resource.calls == 2
-    assert usage.cache_usage.async_overlap_time == 125_000
-    assert msg.page_profile.cache_usage.cache_data.calls == 2
-    assert msg.page_profile.cache_usage.async_overlap_time == 125_000
-    # Query sources are combined, and the run totals still include the queries.
+    # Both cache types are combined, and the async overlap is subtracted.
+    assert first_entry.command_time == 250_000
+    # Truncating to microseconds can round a time down by one.
+    assert first_entry.cache_time == pytest.approx(1_377_000, abs=1)
+    assert second_entry.cache_time == pytest.approx(502_000, abs=1)
+    assert usage.cache_usage.cache_data.compute_time == 1_500_000
+    assert usage.cache_usage.cache_resource.wait_time == 500_000
+    assert usage.cache_usage.time == pytest.approx(1_879_000, abs=1)
+    assert msg.page_profile.cache_usage.time == pytest.approx(1_879_000, abs=1)
+    # The run totals still include the fragments' queries.
     assert (
         first_entry.query_time,
         first_entry.query_time_in_cache,
         first_entry.query_time_in_commands,
     ) == (1_000_000, 750_000, 250_000)
     assert second_entry.query_time == 0
-    assert msg.page_profile.query_usage.sqlalchemy.queries == 2
-    assert msg.page_profile.query_usage.sqlalchemy.time == 750_000
+    assert msg.page_profile.query_usage.queries == 4
+    assert msg.page_profile.query_usage.time == 1_000_000
     assert second.end is not None
 
 
@@ -1648,6 +1628,7 @@ def test_create_page_profile_message_adds_parallel_fragments_past_the_limit() ->
         _record_parallel_fragment_run(
             ctx,
             command_time=command_time,
+            compute_time=command_time,
             async_overlap_time=command_time / 2,
             query_time=command_time,
         )
@@ -1662,13 +1643,13 @@ def test_create_page_profile_message_adds_parallel_fragments_past_the_limit() ->
     assert usage.run_count == 3
     assert [entry.command_time for entry in usage.runs] == [250_000]
     assert usage.overflow.command_time == 1_500_000
-    assert usage.overflow.cache_overhead_time == 4_000
-    assert usage.overflow.cache_async_overlap_time == 750_000
+    # Compute (0.5s and 1s) plus overhead, minus the overlap (0.25s and 0.5s).
+    assert usage.overflow.cache_time == pytest.approx(754_000, abs=1)
     assert usage.overflow.query_time == 1_500_000
     assert usage.overflow.query_time_in_cache == 1_125_000
     assert usage.overflow.query_time_in_commands == 375_000
     assert usage.overflow.start_time == 0
-    assert usage.cache_usage.cache_data.calls == 3
+    assert usage.cache_usage.cache_data.compute_time == 1_750_000
 
 
 def test_create_page_profile_message_reports_unfinished_parallel_fragment() -> None:

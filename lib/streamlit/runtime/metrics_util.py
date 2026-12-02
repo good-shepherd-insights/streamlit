@@ -42,7 +42,6 @@ from streamlit.runtime.scriptrunner_utils.cache_run_stats import RunCacheTotals
 from streamlit.runtime.scriptrunner_utils.exceptions import RerunException
 from streamlit.runtime.scriptrunner_utils.query_run_stats import (
     QueryTotals,
-    ThreadQueryStats,
 )
 from streamlit.runtime.scriptrunner_utils.run_stats import read_thread_cpu_time
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
@@ -855,22 +854,22 @@ def gather_metrics(
 
 
 def _copy_cache_totals(run_totals: RunCacheTotals, cache_usage: CacheUsage) -> None:
+    recorded = False
     for totals, usage in (
         (run_totals.cache_data, cache_usage.cache_data),
         (run_totals.cache_resource, cache_usage.cache_resource),
     ):
         if totals.calls == 0:
             continue
-        usage.calls = totals.calls
+        recorded = True
         usage.hits = totals.hits
         usage.misses = totals.misses
         usage.stale_hits = totals.stale_hits
-        usage.waits = totals.waits
         usage.compute_time = to_microseconds(totals.compute_time)
         usage.wait_time = to_microseconds(totals.wait_time)
         usage.overhead_time = to_microseconds(totals.overhead_time)
-    if run_totals.async_overlap_time > 0:
-        cache_usage.async_overlap_time = to_microseconds(run_totals.async_overlap_time)
+    if recorded:
+        cache_usage.time = to_microseconds(run_totals.time)
 
 
 def _fill_cache_usage(
@@ -895,25 +894,16 @@ def _sum_if_all_set(values: Iterable[float | None]) -> float | None:
 
 def _fill_query_usage(page_profile: PageProfile, ctx: ScriptRunContext) -> None:
     """Copy the run's query totals onto the profile."""
-    query_stats = ThreadQueryStats.combine(
-        stats.query for stats in ctx.shared.stats.all_thread_stats()
-    )
-    query_usage = page_profile.query_usage
-    for totals, usage in (
-        (query_stats.snowflake_connector, query_usage.snowflake_connector),
-        (query_stats.sqlalchemy, query_usage.sqlalchemy),
-        (query_stats.snowpark, query_usage.snowpark),
-    ):
-        if totals.queries == 0:
-            continue
-        usage.queries = totals.queries
-        usage.failed = totals.failed
-        usage.describe_queries = totals.describe_queries
-        usage.queries_in_cache = totals.queries_in_cache
-        usage.queries_in_commands = totals.queries_in_commands
-        usage.time = to_microseconds(totals.time)
-        usage.time_in_cache = to_microseconds(totals.time_in_cache)
-        usage.time_in_commands = to_microseconds(totals.time_in_commands)
+    totals = QueryTotals()
+    for stats in ctx.shared.stats.all_thread_stats():
+        totals.add(stats.query)
+    if totals.queries == 0:
+        return
+    usage = page_profile.query_usage
+    usage.queries = totals.queries
+    usage.time = to_microseconds(totals.time)
+    usage.time_in_cache = to_microseconds(totals.time_in_cache)
+    usage.time_in_commands = to_microseconds(totals.time_in_commands)
 
 
 def _set_parallel_fragment_run_times(
@@ -924,19 +914,11 @@ def _set_parallel_fragment_run_times(
     cache: RunCacheTotals,
     queries: QueryTotals,
 ) -> None:
-    data, resource = cache.cache_data, cache.cache_resource
     entry.exec_time = to_microseconds(exec_time)
     entry.command_time = to_microseconds(command_time)
     if cpu_time is not None:
         entry.cpu_time = to_microseconds(cpu_time)
-    entry.cache_compute_time = to_microseconds(
-        data.compute_time + resource.compute_time
-    )
-    entry.cache_wait_time = to_microseconds(data.wait_time + resource.wait_time)
-    entry.cache_overhead_time = to_microseconds(
-        data.overhead_time + resource.overhead_time
-    )
-    entry.cache_async_overlap_time = to_microseconds(cache.async_overlap_time)
+    entry.cache_time = to_microseconds(cache.time)
     entry.query_time = to_microseconds(queries.time)
     entry.query_time_in_cache = to_microseconds(queries.time_in_cache)
     entry.query_time_in_commands = to_microseconds(queries.time_in_commands)
@@ -967,7 +949,7 @@ def _fill_parallel_fragment_usage(
         run_cache = RunCacheTotals()
         run.stats.cache.add_to(run_cache, now)
         all_runs_cache.add(run_cache)
-        run_queries = run.stats.query.all_sources()
+        run_queries = run.stats.query
         exec_time = (run.end if run.end is not None else now) - run.start
         command_time = run.stats.command_time
         if index < _MAX_PARALLEL_FRAGMENT_RUNS:
