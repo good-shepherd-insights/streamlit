@@ -35,13 +35,13 @@ with st.card("Monthly trends", icon=":material/trending_up:", caption="Last 12 m
 - Give sibling cards the same header fields. A missing caption takes no space, so a card without one starts its body higher than a sibling that has a caption.
 - Cards stacked in a column shorter than its neighbor stretch by default and split the extra height between them. Pass `height="content"` to keep them at their content height, for example a column of filter cards next to a chart.
 - Keep labels to about 30 characters. The label is one line and ends in an ellipsis when it doesn't fit. Put longer text in `caption` or `help`.
-- Pass `background=True` for a filled card, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
+- Pass `elevated=True` for a card with a drop shadow instead of an outline, and `border=False` for a card nested in another card or in `st.grid(border=True)`.
 - Use `st.container(border=True)` for an untitled group and `st.metric(..., border=True)` for a single number.
 - A card label names the card; it isn't a page heading. Keep `st.subheader` for section headings above a group of cards.
 
 ## Card headers and menus
 
-Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="xsmall"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
+Put title-row controls on `card.header_extras`, the right-aligned slot on `st.card`. Button-like widgets there default to `size="small"`. Use `label_visibility="collapsed"` for labeled widgets in the slot, and move denser controls into an `st.popover` when the card is narrow. Mark certified cards in the label, and put secondary actions in a ⋮ menu instead of more buttons:
 
 ```python
 with st.card(
