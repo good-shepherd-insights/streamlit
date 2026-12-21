@@ -1472,6 +1472,10 @@ class TimeWidgetsMixin:
             - ``None``: The widget initializes with no time and returns
               ``None`` until the user selects a time.
 
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
+
             Any seconds in the initial value are only preserved in the returned
             ``datetime.time`` when ``step`` is not a whole number of minutes
             (``step % 60 != 0``). With the default step, seconds are stripped
@@ -1986,6 +1990,10 @@ class TimeWidgetsMixin:
               string: The widget initializes with the parsed value.
             - ``None``: The widget initializes with no value and returns ``None``
               until the user selects a datetime.
+
+            Users can only clear the widget if you pass ``value=None``. To
+            prefill a clearable widget, set its value through Session State
+            using ``key``.
 
             Any seconds in the initial value are only preserved in the returned
             ``datetime`` when ``step`` is not a whole number of minutes
@@ -2620,6 +2628,12 @@ class TimeWidgetsMixin:
             - ``None``: The widget initializes with no date and returns
               ``None`` until the user selects a date.
 
+            For a single date, users can only clear the widget if you pass
+            ``value=None``. An interval can be cleared by deleting both dates,
+            but it only shows a clear button if you pass ``[]``. To prefill a
+            clearable widget, set its value through Session State using
+            ``key``.
+
         min_value : "today", datetime.date, datetime.datetime, str, or None
             The minimum selectable date. This can be any of the date types
             accepted by ``value``, except list or tuple.
@@ -3028,7 +3042,9 @@ class TimeWidgetsMixin:
             self.dg,
             key,
             on_change_callback,
-            default_value=value if value != "today" else None,
+            # An empty interval is the range-mode counterpart of `value=None`,
+            # so prefilling it through Session State is not a duplicate default.
+            default_value=None if value == "today" or value in ([], ()) else value,
         )
         label = maybe_raise_label_warnings(label, label_visibility)
 
